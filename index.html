@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>G0328: Laser Hall</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #05070d;
+      color: #e2e8f0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 14px;
+      gap: 10px;
+    }
+    .hud {
+      width: 100%;
+      max-width: 860px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: #0c1220;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 10px 16px;
+    }
+    .hud-group { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+    .stat-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; }
+    .stat-val { font-size: 17px; font-weight: 700; color: #22d3ee; }
+    .stat-val.amber { color: #fbbf24; }
+    .stat-val.rose { color: #fb7185; }
+    button {
+      background: #06b6d4;
+      color: #041014;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover { background: #22d3ee; }
+    button.secondary {
+      background: #162033;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+    }
+    button.secondary:hover { background: #1e293b; }
+    .stage-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 860px;
+      aspect-ratio: 4 / 3;
+      background: #070b14;
+      border: 2px solid #1e293b;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 0 30px rgba(34, 211, 238, 0.12);
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(5, 7, 13, 0.91);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 14px;
+    }
+    .overlay.hidden { display: none; }
+    .overlay h1 { font-size: 28px; color: #22d3ee; }
+    .overlay p { max-width: 560px; color: #cbd5e1; line-height: 1.5; font-size: 14px; }
+    .controls-row {
+      width: 100%;
+      max-width: 860px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: #0c1220;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 42px);
+      gap: 5px;
+      user-select: none;
+    }
+    .dpad button { padding: 8px 0; font-size: 14px; }
+    .empty { visibility: hidden; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="hud-group">
+      <div><div class="stat-label">Level</div><div class="stat-val" id="levelVal">1 / 2</div></div>
+      <div><div class="stat-label">Switches</div><div class="stat-val amber" id="switchVal">0 / 1</div></div>
+      <div><div class="stat-label">Lasers</div><div class="stat-val rose" id="laserVal">ACTIVE</div></div>
+      <div><div class="stat-label">Score</div><div class="stat-val amber" id="scoreVal">0000</div></div>
+      <div><div class="stat-label">Timer</div><div class="stat-val rose" id="timerVal">40.0s</div></div>
+    </div>
+    <div class="hud-group">
+      <button class="secondary" id="soundBtn" type="button">Sound: ON</button>
+      <button id="restartBtn" type="button">Restart</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <canvas id="gameCanvas" width="840" height="630"></canvas>
+    <div class="overlay" id="overlay">
+      <h1 id="overlayTitle">G0328: Laser Hall</h1>
+      <p id="overlayDesc">
+        Cross laser grids by timing movement and switches. Move with <strong>WASD</strong> or <strong>Arrow Keys</strong>, trigger switches with <strong>SPACE / E</strong> (or step onto them), disable the laser beams, and slip into the <strong>EXIT</strong> before the timer runs out!
+      </p>
+      <button id="startBtn" type="button">START SIMULATION</button>
+    </div>
+  </div>
+
+  <div class="controls-row">
+    <div>
+      <strong>Move:</strong> WASD / Arrows &nbsp;|&nbsp;
+      <strong>Trigger Switch:</strong> SPACE / E / Step On Pad &nbsp;|&nbsp;
+      <strong>Stealth Rule:</strong> Touching an active laser or sentry ends the run
+    </div>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <button id="switchBtn" type="button">TRIGGER SWITCH (SPACE)</button>
+      <div class="dpad" aria-label="Movement controls">
+        <span class="empty"></span>
+        <button type="button" data-dir="up">▲</button>
+        <span class="empty"></span>
+        <button type="button" data-dir="left">◀</button>
+        <button type="button" data-dir="down">▼</button>
+        <button type="button" data-dir="right">▶</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const startBtn = document.getElementById("startBtn");
+    const restartBtn = document.getElementById("restartBtn");
+    const switchBtn = document.getElementById("switchBtn");
+    const soundBtn = document.getElementById("soundBtn");
+    const overlay = document.getElementById("overlay");
+    const overlayTitle = document.getElementById("overlayTitle");
+    const overlayDesc = document.getElementById("overlayDesc");
+
+    const levelVal = document.getElementById("levelVal");
+    const switchVal = document.getElementById("switchVal");
+    const laserVal = document.getElementById("laserVal");
+    const scoreVal = document.getElementById("scoreVal");
+    const timerVal = document.getElementById("timerVal");
+
+    let soundOn = true;
+    let audioCtx = null;
+
+    function playTone(freq = 500, dur = 0.09, type = "sine") {
+      if (!soundOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.value = 0.06;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    const keys = new Set();
+
+    function activateNearestSwitch() {
+      if (!state.running) return;
+      for (const sw of state.switches) {
+        const d = Math.hypot(state.player.x - sw.x, state.player.y - sw.y);
+        if (d <= sw.r + state.player.r + 22) {
+          toggleSwitch(sw);
+          return;
+        }
+      }
+      state.bannerMsg = "Move closer to a SWITCH pad to toggle lasers!";
+      state.bannerTimer = 1.1;
+    }
+
+    function toggleSwitch(sw) {
+      if (sw.cooldown > 0) return;
+      sw.active = !sw.active;
+      sw.cooldown = 0.45;
+      state.score += sw.active ? 120 : 25;
+      state.bannerMsg = sw.active ? "Switch engaged! Linked laser disabled." : "Switch released! Laser active again.";
+      state.bannerTimer = 1.4;
+      playTone(sw.active ? 780 : 340, 0.11, "triangle");
+    }
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d", " "].includes(k)) {
+        e.preventDefault();
+      }
+      if ((k === " " || k === "e") && !keys.has(k)) {
+        activateNearestSwitch();
+      }
+      keys.add(k);
+    });
+
+    window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+
+    document.querySelectorAll(".dpad button[data-dir]").forEach((btn) => {
+      const map = { up: "arrowup", down: "arrowdown", left: "arrowleft", right: "arrowright" };
+      const keyName = map[btn.dataset.dir];
+      const press = () => keys.add(keyName);
+      const release = () => keys.delete(keyName);
+      btn.addEventListener("pointerdown", press);
+      btn.addEventListener("pointerup", release);
+      btn.addEventListener("pointerleave", release);
+      btn.addEventListener("pointercancel", release);
+    });
+
+    switchBtn.addEventListener("click", activateNearestSwitch);
+
+    const LEVELS = [
+      {
+        name: "Level 1: Static Corridor & Switch",
+        timeLimit: 40,
+        player: { x: 90, y: 315, r: 14, speed: 230 },
+        pillars: [
+          { x: 260, y: 120, w: 36, h: 140 },
+          { x: 260, y: 370, w: 36, h: 140 },
+          { x: 540, y: 120, w: 36, h: 140 },
+          { x: 540, y: 370, w: 36, h: 140 }
+        ],
+        switches: [
+          { x: 180, y: 315, r: 18, active: false, cooldown: 0 }
+        ],
+        lasers: [
+          { x1: 410, y1: 80, x2: 410, y2: 550, switchIdx: 0, pulsePeriod: 0, phaseOffset: 0 }
+        ],
+        sentries: [],
+        exit: { x: 745, y: 315, r: 26 }
+      },
+      {
+        name: "Level 2: Dual Targets & Patrol Sentries",
+        timeLimit: 45,
+        player: { x: 85, y: 315, r: 14, speed: 238 },
+        pillars: [
+          { x: 240, y: 190, w: 32, h: 250 },
+          { x: 560, y: 190, w: 32, h: 250 }
+        ],
+        switches: [
+          { x: 165, y: 135, r: 17, active: false, cooldown: 0 },
+          { x: 165, y: 495, r: 17, active: false, cooldown: 0 }
+        ],
+        lasers: [
+          { x1: 380, y1: 80, x2: 380, y2: 550, switchIdx: 0, pulsePeriod: 3.2, phaseOffset: 0 },
+          { x1: 475, y1: 80, x2: 475, y2: 550, switchIdx: 1, pulsePeriod: 3.2, phaseOffset: 1.6 }
+        ],
+        sentries: [
+          { x: 665, y: 140, r: 15, vy: 155, minY: 105, maxY: 525 }
+        ],
+        exit: { x: 760, y: 315, r: 26 }
+      }
+    ];
+
+    let state = {
+      running: false,
+      levelIdx: 0,
+      score: 0,
+      timeLeft: 40,
+      elapsed: 0,
+      bannerMsg: "",
+      bannerTimer: 0,
+      player: { x: 90, y: 315, r: 14, speed: 230 },
+      pillars: [],
+      switches: [],
+      lasers: [],
+      sentries: [],
+      exit: { x: 745, y: 315, r: 26 }
+    };
+
+    function loadLevel(idx, keepScore = true) {
+      const lvl = LEVELS[idx];
+      state.levelIdx = idx;
+      state.timeLeft = lvl.timeLimit;
+      state.elapsed = 0;
+      state.bannerMsg = lvl.name;
+      state.bannerTimer = 1.8;
+      if (!keepScore) state.score = 0;
+      state.player = { ...lvl.player };
+      state.pillars = lvl.pillars.map((p) => ({ ...p }));
+      state.switches = lvl.switches.map((s) => ({ ...s }));
+      state.lasers = lvl.lasers.map((l) => ({ ...l }));
+      state.sentries = lvl.sentries.map((m) => ({ ...m }));
+      state.exit = { ...lvl.exit };
+      updateHud();
+    }
+
+    function isLaserBeamOn(laser) {
+      const sw = state.switches[laser.switchIdx];
+      if (sw && sw.active) return false;
+      if (laser.pulsePeriod > 0) {
+        const cycle = (state.elapsed + laser.phaseOffset) % laser.pulsePeriod;
+        return cycle < laser.pulsePeriod * 0.62;
+      }
+      return true;
+    }
+
+    function circleRectCollide(cx, cy, cr, rect) {
+      const nearestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+      const nearestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+      const dx = cx - nearestX;
+      const dy = cy - nearestY;
+      return dx * dx + dy * dy < cr * cr;
+    }
+
+    function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+      const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+      if (l2 === 0) return Math.hypot(px - x1, py - y1);
+      const t = Math.max(0, Math.min(1, ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2));
+      return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+    }
+
+    function updateHud() {
+      levelVal.textContent = `${state.levelIdx + 1} / ${LEVELS.length}`;
+      const activeCount = state.switches.filter((s) => s.active).length;
+      switchVal.textContent = `${activeCount} / ${state.switches.length}`;
+      const anyBeamOn = state.lasers.some(isLaserBeamOn);
+      laserVal.textContent = anyBeamOn ? "ACTIVE" : "CLEAR";
+      laserVal.style.color = anyBeamOn ? "#fb7185" : "#4ade80";
+      scoreVal.textContent = String(state.score).padStart(4, "0");
+      timerVal.textContent = `${Math.max(0, state.timeLeft).toFixed(1)}s`;
+    }
+
+    function showOverlay(title, desc, btnText) {
+      overlayTitle.textContent = title;
+      overlayDesc.textContent = desc;
+      startBtn.textContent = btnText;
+      overlay.classList.remove("hidden");
+    }
+
+    function startGame() {
+      overlay.classList.add("hidden");
+      state.running = true;
+      playTone(600, 0.1, "triangle");
+      canvas.focus();
+    }
+
+    startBtn.addEventListener("click", () => {
+      if (!state.running && state.timeLeft <= 0) {
+        loadLevel(0, false);
+      }
+      startGame();
+    });
+
+    restartBtn.addEventListener("click", () => {
+      loadLevel(0, false);
+      startGame();
+    });
+
+    soundBtn.addEventListener("click", () => {
+      soundOn = !soundOn;
+      soundBtn.textContent = `Sound: ${soundOn ? "ON" : "OFF"}`;
+    });
+
+    let lastTime = performance.now();
+
+    function update(dt) {
+      if (!state.running) return;
+
+      state.timeLeft -= dt;
+      state.elapsed += dt;
+      if (state.bannerTimer > 0) {
+        state.bannerTimer -= dt;
+        if (state.bannerTimer <= 0) state.bannerMsg = "";
+      }
+
+      for (const sw of state.switches) {
+        if (sw.cooldown > 0) sw.cooldown = Math.max(0, sw.cooldown - dt);
+        if (Math.hypot(state.player.x - sw.x, state.player.y - sw.y) < state.player.r + sw.r - 4) {
+          if (!sw.active && sw.cooldown === 0) {
+            toggleSwitch(sw);
+          }
+        }
+      }
+
+      let dx = 0;
+      let dy = 0;
+      if (keys.has("arrowleft") || keys.has("a")) dx -= 1;
+      if (keys.has("arrowright") || keys.has("d")) dx += 1;
+      if (keys.has("arrowup") || keys.has("w")) dy -= 1;
+      if (keys.has("arrowdown") || keys.has("s")) dy += 1;
+
+      if (dx !== 0 && dy !== 0) {
+        const inv = 1 / Math.SQRT2;
+        dx *= inv;
+        dy *= inv;
+      }
+
+      const nextX = Math.max(
+        state.player.r + 12,
+        Math.min(canvas.width - state.player.r - 12, state.player.x + dx * state.player.speed * dt)
+      );
+      if (!state.pillars.some((p) => circleRectCollide(nextX, state.player.y, state.player.r, p))) {
+        state.player.x = nextX;
+      }
+
+      const nextY = Math.max(
+        state.player.r + 12,
+        Math.min(canvas.height - state.player.r - 12, state.player.y + dy * state.player.speed * dt)
+      );
+      if (!state.pillars.some((p) => circleRectCollide(state.player.x, nextY, state.player.r, p))) {
+        state.player.y = nextY;
+      }
+
+      for (const laser of state.lasers) {
+        if (isLaserBeamOn(laser)) {
+          const d = pointToSegmentDist(state.player.x, state.player.y, laser.x1, laser.y1, laser.x2, laser.y2);
+          if (d < state.player.r + 3) {
+            state.running = false;
+            updateHud();
+            playTone(145, 0.25, "sawtooth");
+            showOverlay(
+              "LASER GRID TRIGGERED",
+              "You crossed an active laser beam. Time your switch and pulse window carefully!",
+              "RETRY LEVEL"
+            );
+            return;
+          }
+        }
+      }
+
+      for (const s of state.sentries) {
+        s.y += s.vy * dt;
+        if (s.y < s.minY || s.y > s.maxY) {
+          s.vy *= -1;
+          s.y = Math.max(s.minY, Math.min(s.maxY, s.y));
+        }
+        if (Math.hypot(state.player.x - s.x, state.player.y - s.y) < state.player.r + s.r - 2) {
+          state.running = false;
+          updateHud();
+          playTone(145, 0.25, "sawtooth");
+          showOverlay(
+            "SPOTTED BY PATROL SENTRY",
+            "A moving sentry intercepted your infiltration route. Slip past when its lane is clear!",
+            "RETRY LEVEL"
+          );
+          return;
+        }
+      }
+
+      if (Math.hypot(state.player.x - state.exit.x, state.player.y - state.exit.y) < state.player.r + state.exit.r) {
+        state.score += Math.round(state.timeLeft * 15);
+        playTone(920, 0.15, "triangle");
+        if (state.levelIdx + 1 < LEVELS.length) {
+          loadLevel(state.levelIdx + 1, true);
+        } else {
+          state.running = false;
+          updateHud();
+          showOverlay(
+            "INFILTRATION COMPLETE!",
+            `You cleared Laser Hall across both levels with final score ${state.score}!`,
+            "PLAY AGAIN"
+          );
+          return;
+        }
+      }
+
+      if (state.timeLeft <= 0) {
+        state.timeLeft = 0;
+        state.running = false;
+        updateHud();
+        playTone(170, 0.25, "sawtooth");
+        showOverlay(
+          "TIME EXPIRED",
+          "Security lockdown sealed the hall before you reached the exit.",
+          "RETRY SIMULATION"
+        );
+        return;
+      }
+
+      updateHud();
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#080d18";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.08)";
+      ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+      }
+      for (let y = 0; y < canvas.height; y += 40) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+      }
+
+      for (const p of state.pillars) {
+        ctx.fillStyle = "#1e293b";
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 2;
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.strokeRect(p.x, p.y, p.w, p.h);
+      }
+
+      for (const sw of state.switches) {
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+        ctx.fillStyle = sw.active ? "rgba(34, 197, 94, 0.35)" : "rgba(251, 191, 36, 0.28)";
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = sw.active ? "#4ade80" : "#fbbf24";
+        ctx.stroke();
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(sw.active ? "ON" : "SW", sw.x, sw.y + 4);
+      }
+
+      for (const laser of state.lasers) {
+        const active = isLaserBeamOn(laser);
+        ctx.beginPath();
+        ctx.moveTo(laser.x1, laser.y1);
+        ctx.lineTo(laser.x2, laser.y2);
+        ctx.strokeStyle = active ? "#f43f5e" : "rgba(100, 116, 139, 0.25)";
+        ctx.lineWidth = active ? 5 : 2;
+        ctx.stroke();
+      }
+
+      for (const s of state.sentries) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = "#fb7185";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffe4e6";
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(state.exit.x, state.exit.y, state.exit.r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(34, 211, 238, 0.25)";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#22d3ee";
+      ctx.stroke();
+
+      ctx.fillStyle = "#cffafe";
+      ctx.font = "bold 11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("EXIT", state.exit.x, state.exit.y + 4);
+
+      ctx.beginPath();
+      ctx.arc(state.player.x, state.player.y, state.player.r, 0, Math.PI * 2);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+
+      if (state.bannerMsg) {
+        ctx.fillStyle = "rgba(12, 18, 32, 0.9)";
+        ctx.fillRect(180, 22, 480, 28);
+        ctx.strokeStyle = "#22d3ee";
+        ctx.strokeRect(180, 22, 480, 28);
+        ctx.fillStyle = "#e0f2fe";
+        ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(state.bannerMsg, 420, 41);
+      }
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    loadLevel(0, false);
+    render();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
